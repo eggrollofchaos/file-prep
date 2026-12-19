@@ -13,9 +13,9 @@ File Prep is an experimental Google Apps Script Editor add-on for Sheets and Doc
 
 File Prep provides **reversible pseudonymization**. Treat the copy as sensitive. Initials, repeatable aliases, dates, amounts, and surrounding details can still identify someone. Keep **File Prep Mapping (Resource)** private. It contains the original identifiers in plain text and is required for restoration.
 
-- **Sheets.** Protect copies the entire workbook and changes selected cells on the active tab. Other tabs, unselected cells, and formulas carry through. Formula results, pivot tables, charts, and hidden content can still expose original values.
-- **Docs.** Protect copies the entire document and replaces known terms in the first tab’s body, header, and footer. Other tabs, unmatched wording, text split across blocks, and content such as links or embedded images can still reveal identifiers.
-- **Restore.** Keep the same mapping category. Replacement is based on matching text, so ordinary words that match aliases can also change. Edits to the mapping, casing differences and ambiguous older aliases can prevent exact recovery.
+- **Sheets.** Protect copies the entire workbook and changes selected cells on the active tab. Other tabs, unselected cells, and formulas carry through. Use explicit ranges for layouts the header scan misses. Formula results, pivot tables, charts, and hidden content can still expose original values.
+- **Docs.** Protect copies the entire document and replaces known terms in the first tab’s body, header, and footer. The file name, other tabs, unmatched wording, text split across blocks, and content such as links or embedded images can still reveal identifiers.
+- **Restore.** Choose the same mapping category and keep its mappings. Restore saves a backup before writing. To retry after an interrupted Restore, use the backup to recover the content. Replacement is based on matching text, so ordinary words that match aliases can also change. File names alone do not qualify a document for Restore. Keep mappings unchanged for copies you intend to restore. Casing, whitespace and value types can differ after restoration.
 
 Inspect the entire copy before sharing and follow your organization’s data-handling rules. Use synthetic files for testing.
 

@@ -32,6 +32,7 @@ var DEFAULT_KNOWN_FIELDS_ = [
   { keyword: "contact name",     type: "name",  matchMode: "exact" },
   { keyword: "contact",          type: "name",  matchMode: "exact" },
   { keyword: "stewardship owner",type: "name",  matchMode: "exact" },
+  { keyword: "account owner",    type: "name",  matchMode: "exact" },
   { keyword: "owner",            type: "name",  matchMode: "exact" },
   // Email — "word" so "Primary Contact Email" matches
   { keyword: "email",            type: "email", matchMode: "word" },
@@ -174,7 +175,16 @@ function isRowEmpty_(rowValues) {
  * @return {Object[]} Array of { header, column, colLetter, range, fieldType, headerRow }
  */
 function autoDetectFields() {
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+  return detectFieldsOnSheet_(SpreadsheetApp.getActiveSpreadsheet().getActiveSheet());
+}
+
+function scanSheetFields() {
+  var spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = spreadsheet.getActiveSheet();
+  return { ranges: detectFieldsOnSheet_(sheet), spreadsheetId: spreadsheet.getId(), sheetId: sheet.getSheetId() };
+}
+
+function detectFieldsOnSheet_(sheet) {
   var fieldDefs = getKnownFieldDefs();
   var lastRow = sheet.getLastRow();
   var lastCol = sheet.getLastColumn();
@@ -364,6 +374,10 @@ function anonymizeSheet(config) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getActiveSheet();
   var sheetName = sheet.getName();
+  if (config.target && (config.target.spreadsheetId !== ss.getId() ||
+                        config.target.sheetId !== sheet.getSheetId())) {
+    throw new Error("The active tab changed. Scan this tab before protecting.");
+  }
 
   var selected = resolveSheetRanges_(sheet, config.ranges || []);
   if (selected.length === 0) throw new Error("Select at least one range to protect.");
@@ -435,7 +449,7 @@ function anonymizeSheet(config) {
 
   SpreadsheetApp.flush();
   var copyFile = DriveApp.getFileById(copy.getId());
-  copyFile.setDescription((copyFile.getDescription() || "") + "\n[FILE_PREP_PREPPED]");
+  markPreppedFile_(copyFile, domain);
   copy.rename(title);
   saveLastConfig_("sheets", config);
 
@@ -450,7 +464,7 @@ function anonymizeSheet(config) {
 // ─── Freetext Helpers ───
 
 /**
- * Build a list of { original, pseudonym, regex } sorted longest-first
+ * Build a list of { original, pseudonym } sorted longest-first
  * from the current mapping table, for use in freetext replacement.
  *
  * @param {Object} mappings - Result from loadMappings()
@@ -472,17 +486,9 @@ function buildFreetextReplacements_(mappings) {
     // Use the original-case version
     var original = entry.original || key;
     // Skip very short originals (1-2 chars) to avoid false replacements
-    if (original.length < 3) continue;
+    if (original.length < 2) continue;
 
-    var escaped = original.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    // Word-boundary regex, case-insensitive
-    var regex = new RegExp(addWordBoundaries_(original, escaped), "gi");
-
-    list.push({
-      original: original,
-      pseudonym: entry.pseudonym,
-      regex: regex
-    });
+    list.push({ original: original, pseudonym: entry.pseudonym });
   }
 
   // Sort longest first so "James & Dorothy Whitfield" replaces before "James"
@@ -505,8 +511,6 @@ function buildFreetextReplacements_(mappings) {
  * @private
  */
 function anonymizeFreetextCell_(text, replacements, domain, mappings, phoneCounter, stats) {
-  var result = text;
-
   // Discover new PII patterns in the original text
   //         (using original avoids matching pseudonyms or partial replacements)
 
@@ -628,34 +632,18 @@ function anonymizeFreetextCell_(text, replacements, domain, mappings, phoneCount
     }
   }
 
-  // Apply known and newly discovered mappings, longest first.
-  for (var j = 0; j < replacements.length; j++) {
-    replacements[j].regex.lastIndex = 0;
-    result = result.replace(replacements[j].regex, function() { return replacements[j].pseudonym; });
-  }
-
-  return result;
+  var matcher = sheetTextMatcher_(replacements.map(function(entry) {
+    return { source: entry.original, replacement: entry.pseudonym };
+  }));
+  return text.replace(matcher.pattern, matcher.replace);
 }
 
 /**
- * Add a new entry to the replacements list, maintaining longest-first order.
+ * Add a newly discovered term to the replacement list.
  * @private
  */
 function addFreetextReplacement_(replacements, original, pseudonym) {
-  var escaped = original.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  var regex = new RegExp(addWordBoundaries_(original, escaped), "gi");
-  var entry = { original: original, pseudonym: pseudonym, regex: regex };
-
-  // Insert in sorted position (longest first)
-  var inserted = false;
-  for (var i = 0; i < replacements.length; i++) {
-    if (original.length > replacements[i].original.length) {
-      replacements.splice(i, 0, entry);
-      inserted = true;
-      break;
-    }
-  }
-  if (!inserted) replacements.push(entry);
+  replacements.push({ original: original, pseudonym: pseudonym });
 }
 
 /**
@@ -756,35 +744,27 @@ function buildCommonWords_() {
  * @return {string} Text with pseudonyms replaced by originals
  * @private
  */
-function restoreFreetextCell_(text, mappings) {
-  var seen = {};
-  var list = [];
-
-  for (var key in mappings.byPseudonym) {
+function sheetRestoreMatcher_(mappings) {
+  return sheetTextMatcher_(Object.keys(mappings.byPseudonym).map(function(key) {
     var entry = mappings.byPseudonym[key];
-    if (!entry || !entry.original) continue;
+    return { source: entry.pseudonym || key, replacement: entry.original };
+  }));
+}
 
-    var lowerKey = key.toLowerCase();
-    if (seen[lowerKey]) continue;
-    seen[lowerKey] = true;
-
-    var pseudonym = entry.pseudonym || key;
-    if (pseudonym.length < 3) continue;
-
-    var escaped = pseudonym.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    var regex = new RegExp(addWordBoundaries_(pseudonym, escaped), "gi");
-
-    list.push({ pseudonym: pseudonym, original: entry.original, regex: regex });
-  }
-
-  list.sort(function(a, b) { return b.pseudonym.length - a.pseudonym.length; });
-
-  var result = text;
-  for (var i = 0; i < list.length; i++) {
-    list[i].regex.lastIndex = 0;
-    result = result.replace(list[i].regex, function() { return list[i].original; });
-  }
-  return result;
+function sheetTextMatcher_(terms) {
+  var reverse = Object.create(null);
+  var patterns = [];
+  terms.sort(function(a, b) { return b.source.length - a.source.length; });
+  terms.forEach(function(term) {
+    var key = term.source.toLowerCase();
+    if (term.source.length < 2 || key in reverse) return;
+    reverse[key] = term.replacement;
+    patterns.push(addWordBoundaries_(term.source, escapeRegex_(term.source)));
+  });
+  return {
+    pattern: patterns.length ? new RegExp(patterns.join("|"), "gi") : /a^/g,
+    replace: function(match) { return reverse[match.toLowerCase()]; }
+  };
 }
 
 /**
@@ -793,14 +773,14 @@ function restoreFreetextCell_(text, mappings) {
  *
  * @param {Object} config - {
  *   ranges: ["A2:A101"],  // ranges to restore (optional; if empty, scans entire sheet)
- *   domain: "Funders"     // which mapping tab to use (optional; if empty, uses all)
+ *   domain: "Funders"     // category used to protect the copy
  * }
  * @return {Object} { success, stats }
  */
 function restoreSheet(config) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
 
-  // Safety: verify this is a prepped copy (check marker first, filename as fallback)
+  // Safety: require a completed copy marker.
   var file = DriveApp.getFileById(ss.getId());
   var desc = file.getDescription() || "";
   if (!isPreppedFile_(ss.getName(), desc)) {
@@ -812,13 +792,8 @@ function restoreSheet(config) {
 
   var sheet = ss.getActiveSheet();
 
-  // Load mappings
-  var mappings;
-  if (config.domain) {
-    mappings = loadMappings(config.domain);
-  } else {
-    mappings = loadAllMappings();
-  }
+  var mappings = loadRestoreMappings_(desc, config.domain);
+  var freeText = sheetRestoreMatcher_(mappings);
 
   var stats = { processed: 0, restored: 0, notFound: 0 };
 
@@ -850,7 +825,7 @@ function restoreSheet(config) {
         if (formulas[r][c] || typeof value !== "string" || !value.trim()) return null;
 
         var mapping = mappings.byPseudonym[value.trim().toLowerCase()];
-        var restored = mapping ? mapping.original : restoreFreetextCell_(value, mappings);
+        var restored = mapping ? mapping.original : value.replace(freeText.pattern, freeText.replace);
         if (restored === value) {
           stats.notFound++;
           return null;

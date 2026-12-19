@@ -94,14 +94,14 @@ To use File Prep on the test document: go to the Test deployments screen, select
 ### Protecting a Doc
 1. Open your synthetic test document
 2. Open the File Prep sidebar
-3. Choose the mapping category. Click **"Scan this document"** for an approximate preview of known matches in the first tab’s body across categories. Protect uses the selected category.
-4. Optionally add new terms that aren't in the mapping yet
+3. Choose the mapping category. Click **"Scan this document"** for known matches in the first tab’s body, header and footer in the selected category.
+4. Add any terms you want to protect that are missing from the selected category
 5. Click **"Protect"** — a prepped copy is created
 
 ### Restoring (De-anonymizing)
 1. Open the prepped copy you want to restore
 2. Open the File Prep sidebar
-3. Select the same category you used for Protect and click **"Restore"**
+3. Select the same category you used for Protect and click **"Restore"**. The copy must carry File Prep’s completion marker.
 4. Review the in-place changes. For Sheets, custom ranges restrict Restore. With no custom ranges, Restore scans the active tab’s used range.
 
 ### The Mapping Sheet
@@ -118,7 +118,7 @@ To use File Prep on the test document: go to the Test deployments screen, select
 - Try refreshing the Google Sheet/Doc page
 
 **Authorization error:**
-- Go to script.google.com, open the project, and run any function to re-authorize
+- Reopen the synthetic test deployment and use **Open sidebar** to trigger authorization. Confirm you are using the intended account and project.
 
 **"Mapping sheet not found" error:**
 - Recover the original mapping sheet from Drive or restore your access. A new mapping sheet cannot reverse existing copies.

@@ -95,7 +95,7 @@ function generatePersonPseudonym(realName, existingMappings) {
 
     for (var i = 0; i < lastNameBank.length; i++) {
       var candidate = first1 + ". & " + first2 + ". " + lastNameBank[i];
-      if (!existingMappings[candidate]) {
+      if (!existingMappings[candidate] && !existingMappings[candidate.toLowerCase()]) {
         return candidate;
       }
     }
@@ -114,14 +114,14 @@ function generatePersonPseudonym(realName, existingMappings) {
   var bank = FIRST_NAMES_[lastInit];
   for (var j = 0; j < bank.length; j++) {
     var cand = firstInitial + ". " + bank[j];
-    if (!existingMappings[cand]) {
+    if (!existingMappings[cand] && !existingMappings[cand.toLowerCase()]) {
       return cand;
     }
   }
 
   for (var n = 2; n < 999; n++) {
     var fallback = firstInitial + ". " + bank[0] + n;
-    if (!existingMappings[fallback]) {
+    if (!existingMappings[fallback] && !existingMappings[fallback.toLowerCase()]) {
       return fallback;
     }
   }
@@ -173,7 +173,7 @@ function generateOrgPseudonym(realName, existingMappings) {
   // Fallback: append a number
   for (var n = 2; n < 999; n++) {
     var fallback = bank[0] + " " + n;
-    if (!existingMappings[fallback]) {
+    if (!existingMappings[fallback] && !existingMappings[fallback.toLowerCase()]) {
       return fallback;
     }
   }

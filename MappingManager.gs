@@ -133,7 +133,7 @@ function loadMappings(domain) {
 
   var result = { byOriginal: Object.create(null), byPseudonym: Object.create(null), usedPseudonyms: Object.create(null) };
 
-  if (!sheet) return result;
+  if (!sheet) throw new Error("The mapping category no longer exists. Select an existing category.");
 
   var lastRow = sheet.getLastRow();
   if (lastRow <= 1) return result; // Only header row
@@ -149,9 +149,14 @@ function loadMappings(domain) {
 
     result.byOriginal[original] = { pseudonym: pseudonym, type: type };
     result.byOriginal[original.toLowerCase()] = { pseudonym: pseudonym, type: type };
-    result.byPseudonym[pseudonym] = { original: original, type: type };
-    result.byPseudonym[pseudonym.toLowerCase()] = { original: original, type: type };
+    var key = pseudonym.toLowerCase();
+    var reverse = result.byPseudonym[key];
+    var entry = { original: original, type: type, pseudonym: pseudonym,
+      ambiguous: !!reverse && (reverse.ambiguous || reverse.original !== original) };
+    result.byPseudonym[pseudonym] = entry;
+    result.byPseudonym[key] = entry;
     result.usedPseudonyms[pseudonym] = true;
+    result.usedPseudonyms[key] = true;
   }
 
   return result;
@@ -206,6 +211,7 @@ function getOrCreatePseudonym(domain, value, type, mappings, phoneCounter) {
   // Reserve the source text too, so a generated alias cannot leave it unchanged.
   var used = Object.create(mappings.usedPseudonyms);
   used[trimmed] = true;
+  used[trimmed.toLowerCase()] = true;
   var pseudonym;
   switch (type) {
     case "name":
@@ -299,6 +305,7 @@ function saveMappingToCache_(domain, original, pseudonym, type, mappings) {
   mappings.byPseudonym[pseudonym] = { original: original, type: type, pseudonym: pseudonym };
   mappings.byPseudonym[pseudonym.toLowerCase()] = { original: original, type: type, pseudonym: pseudonym };
   mappings.usedPseudonyms[pseudonym] = true;
+  mappings.usedPseudonyms[pseudonym.toLowerCase()] = true;
 }
 
 /**
@@ -324,7 +331,7 @@ function findOrgAssociation_(orgName, mappings) {
     // Skip if it's the same value
     if (origLower === nameLower) continue;
 
-    var origTokens = origLower.split(/[\s&,.\-']+/).filter(function(t) { return t.length > 2; });
+    var origTokens = origLower.split(/[\s&,.\-']+/).filter(function(t) { return t.length > 2 && !/^(foundation|fund|trust|group|company|partners|family|corporation|inc|llc)$/.test(t); });
 
     var score = 0;
     var matchedTokens = 0;
@@ -360,7 +367,7 @@ function findOrgAssociation_(orgName, mappings) {
 function deriveRelatedOrgName_(basePseudonym, usedPseudonyms) {
   for (var n = 2; n < 999; n++) {
     var candidate = basePseudonym + " " + n;
-    if (!usedPseudonyms[candidate]) {
+    if (!usedPseudonyms[candidate] && !usedPseudonyms[candidate.toLowerCase()]) {
       return candidate;
     }
   }
@@ -495,5 +502,36 @@ function writeSheetText_(cell, value) {
 
 function isPreppedFile_(name, description) {
   if (name === "File Prep incomplete copy" || / - Pre-Restore Backup$/.test(name)) return false;
-  return description.indexOf("[FILE_PREP_PREPPED]") !== -1 || / - Prepped$/.test(name);
+  return description.indexOf("[FILE_PREP_PREPPED]") !== -1;
+}
+
+function markPreppedFile_(file, domain) {
+  var description = (file.getDescription() || "").split("\n").filter(function(line) {
+    return !/^\[FILE_PREP_(?:PREPPED|CATEGORY:.*|RESTORE_STARTED)\]$/.test(line);
+  }).join("\n").trim();
+  var marker = "[FILE_PREP_CATEGORY:" + encodeURIComponent(domain) + "]";
+  file.setDescription([description, "[FILE_PREP_PREPPED]", marker].filter(Boolean).join("\n"));
+}
+
+function restoreCategory_(description, requested) {
+  var match = description.match(/^\[FILE_PREP_CATEGORY:([^\]]+)\]$/m);
+  if (!match) {
+    if (!requested) throw new Error("Select the category used to protect this copy.");
+    return requested;
+  }
+  var category = decodeURIComponent(match[1]);
+  if (requested && requested !== category) {
+    throw new Error("Select the same mapping category used to protect this copy.");
+  }
+  return category;
+}
+
+function loadRestoreMappings_(description, requested) {
+  var mappings = loadMappings(restoreCategory_(description, requested));
+  if (Object.keys(mappings.byPseudonym).some(function(alias) {
+    return mappings.byPseudonym[alias].ambiguous;
+  })) {
+    throw new Error("This category contains ambiguous aliases. Review the mapping sheet before restoring.");
+  }
+  return mappings;
 }

@@ -52,7 +52,7 @@
 
 ## Google Docs Behavior
 - Uses **find-and-replace** approach against the mapping table
-- The preview scans the first tab’s body for known terms across categories. Protect and Restore process the first tab’s body, header and footer using the selected category.
+- Scan, Protect and Restore inspect the first tab’s body, header and footer using the selected category.
 - Creates an anonymized **copy** of the document
 - Also supports "Restore" on a doc that contains pseudonyms
 
@@ -61,7 +61,7 @@
 - **Neutral language:** "Protect" / "Restore" / "File Prep"
 - **Sheets mode:**
   - Auto-detected field suggestions with checkboxes
-  - Manual range input (supports multiple comma-separated ranges)
+  - Manual range input (add each range separately)
   - Domain selector (which mapping tab to use: Funders, Participants, etc.)
   - "Protect" button → creates anonymized copy
   - "Restore" button → de-anonymizes pasted content in current sheet
@@ -71,8 +71,7 @@
   - "Restore" button → de-anonymizes current document
 - **Settings section:**
   - Link to open/create the mapping sheet
-  - Manage known field names for auto-detection
-  - Manage domain tabs
+    - Manage domain tabs
 
 ## Technical Architecture
 - **Platform:** Google Apps Script (Editor Add-on)

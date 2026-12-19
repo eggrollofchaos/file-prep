@@ -3,7 +3,8 @@
 ## Unreleased
 
 - Preserve Sheet formula cells and untouched values during Protect and Restore. Validate ranges before writing and save a backup before restoring a Sheet.
-- Make Docs mode detection, first-tab handling, and Quick Protect consistent with the sidebar.
+- Make Docs preview and replacement use the same category and first-tab sections. Keep aliases from being replaced again during one operation.
+- Bind new copies to their mapping category and stop before restoring ambiguous aliases. Make Quick Protect reuse the last successful settings per editor.
 - Keep the existing mapping if access fails and avoid new email and phone alias collisions within a category.
 - Document local test deployment, mapping custody, and copy coverage.
 
