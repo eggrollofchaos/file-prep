@@ -60,7 +60,7 @@ function getUniqueMappingEntries_(mappings) {
  */
 function scanDocForIdentifiers() {
   var doc = DocumentApp.getActiveDocument();
-  var body = doc.getBody();
+  var body = doc.getTabs()[0].asDocumentTab().getBody();
   var bodyText = body.getText();
   var bodyTextLower = bodyText.toLowerCase();
 
@@ -131,11 +131,8 @@ function anonymizeDoc(config) {
 
   // Create a copy of the document
   var file = DriveApp.getFileById(doc.getId());
-  var copy = file.makeCopy(doc.getName() + " - Prepped");
+  var copy = file.makeCopy("File Prep incomplete copy");
   var copyDoc = DocumentApp.openById(copy.getId());
-
-  // Mark the copy so restore can verify it without relying on filename
-  copy.setDescription((copy.getDescription() || "") + "\n[FILE_PREP_PREPPED]");
 
   var stats = { replacements: 0, termsFound: 0 };
 
@@ -147,7 +144,8 @@ function anonymizeDoc(config) {
   entries.sort(function(a, b) { return b.original.length - a.original.length; });
 
   // Perform replacements in the copy
-  var copyBody = copyDoc.getBody();
+  var copyTab = copyDoc.getTabs()[0].asDocumentTab();
+  var copyBody = copyTab.getBody();
 
   for (var r = 0; r < entries.length; r++) {
     var escaped = escapeRegex_(entries[r].original);
@@ -161,8 +159,8 @@ function anonymizeDoc(config) {
   }
 
   // Also process headers and footers
-  var header = copyDoc.getHeader();
-  var footer = copyDoc.getFooter();
+  var header = copyTab.getHeader();
+  var footer = copyTab.getFooter();
 
   if (header) {
     for (var r = 0; r < entries.length; r++) {
@@ -181,7 +179,10 @@ function anonymizeDoc(config) {
   }
 
   copyDoc.saveAndClose();
+  copy.setDescription((copy.getDescription() || "") + "\n[FILE_PREP_PREPPED]");
+  copy.setName(doc.getName() + " - Prepped");
 
+  saveLastConfig_("docs", { domain: config.domain });
   return {
     success: true,
     copyUrl: "https://docs.google.com/document/d/" + copy.getId(),
@@ -204,7 +205,7 @@ function restoreDoc(config) {
   // Safety: verify this is a prepped copy (check marker first, filename as fallback)
   var file = DriveApp.getFileById(doc.getId());
   var desc = file.getDescription() || "";
-  if (desc.indexOf("[FILE_PREP_PREPPED]") === -1 && doc.getName().indexOf(" - Prepped") === -1) {
+  if (!isPreppedFile_(doc.getName(), desc)) {
     return {
       success: false,
       error: "This document was not created by File Prep. Restore only works on prepped copies."
@@ -242,10 +243,11 @@ function restoreDoc(config) {
   // Sort by length descending
   replacements.sort(function(a, b) { return b.pseudonym.length - a.pseudonym.length; });
 
-  var body = doc.getBody();
+  var tab = doc.getTabs()[0].asDocumentTab();
+  var body = tab.getBody();
 
   for (var r = 0; r < replacements.length; r++) {
-    var escapedPseudonym = escapeRegex_(replacements[r].pseudonym);
+    var escapedPseudonym = docRestorePattern_(replacements[r].pseudonym);
     var found = body.findText(escapedPseudonym);
     if (found) {
       stats.termsFound++;
@@ -255,18 +257,18 @@ function restoreDoc(config) {
   }
 
   // Also process headers and footers
-  var header = doc.getHeader();
-  var footer = doc.getFooter();
+  var header = tab.getHeader();
+  var footer = tab.getFooter();
 
   if (header) {
     for (var r = 0; r < replacements.length; r++) {
-      header.replaceText(escapeRegex_(replacements[r].pseudonym), replacements[r].original);
+      header.replaceText(docRestorePattern_(replacements[r].pseudonym), replacements[r].original);
     }
   }
 
   if (footer) {
     for (var r = 0; r < replacements.length; r++) {
-      footer.replaceText(escapeRegex_(replacements[r].pseudonym), replacements[r].original);
+      footer.replaceText(docRestorePattern_(replacements[r].pseudonym), replacements[r].original);
     }
   }
 
@@ -307,4 +309,8 @@ function addWordBoundaries_(original, escaped) {
     pattern = pattern + "\\b";
   }
   return pattern;
+}
+
+function docRestorePattern_(pseudonym) {
+  return "(?i)" + addWordBoundaries_(pseudonym, escapeRegex_(pseudonym));
 }

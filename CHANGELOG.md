@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Preserve Sheet formula cells and untouched values during Protect and Restore. Validate ranges before writing and save a backup before restoring a Sheet.
+- Make Docs mode detection, first-tab handling, and Quick Protect consistent with the sidebar.
+- Keep the existing mapping if access fails and avoid new email and phone alias collisions within a category.
+- Document local test deployment, mapping custody, and copy coverage.
+
 ## 2026-04-05
 
 ### Fixed

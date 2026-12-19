@@ -31,8 +31,7 @@ function getMappingSpreadsheet() {
       ss.getName();
       return ss;
     } catch (e) {
-      // Sheet was deleted or access revoked; create a new one
-      Logger.log("Mapping sheet not found, creating new one: " + e.message);
+      throw new Error("File Prep cannot open the mapping sheet. Restore access before continuing.");
     }
   }
 
@@ -71,7 +70,7 @@ function createMappingSpreadsheet_() {
   var props = PropertiesService.getUserProperties();
   props.setProperty(MAPPING_SHEET_PROPERTY_KEY_, ss.getId());
 
-  Logger.log("Created mapping sheet: " + ss.getUrl());
+  Logger.log("Created File Prep mapping sheet.");
   return ss;
 }
 
@@ -132,7 +131,7 @@ function loadMappings(domain) {
   var ss = getMappingSpreadsheet();
   var sheet = ss.getSheetByName(domain);
 
-  var result = { byOriginal: {}, byPseudonym: {}, usedPseudonyms: {} };
+  var result = { byOriginal: Object.create(null), byPseudonym: Object.create(null), usedPseudonyms: Object.create(null) };
 
   if (!sheet) return result;
 
@@ -177,7 +176,12 @@ function addMapping(domain, original, pseudonym, type) {
 
   var nextRow = sheet.getLastRow() + 1;
   var now = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd HH:mm");
-  sheet.getRange(nextRow, 1, 1, 4).setValues([[original, pseudonym, type, now]]);
+  if (original.charAt(0) === "=") {
+    writeSheetText_(sheet.getRange(nextRow, 1), original);
+    sheet.getRange(nextRow, 2, 1, 3).setValues([[pseudonym, type, now]]);
+  } else {
+    sheet.getRange(nextRow, 1, 1, 4).setValues([[original, pseudonym, type, now]]);
+  }
 }
 
 /**
@@ -199,11 +203,13 @@ function getOrCreatePseudonym(domain, value, type, mappings, phoneCounter) {
   var existing = mappings.byOriginal[trimmed] || mappings.byOriginal[trimmed.toLowerCase()];
   if (existing) return existing.pseudonym;
 
-  // Generate new pseudonym
+  // Reserve the source text too, so a generated alias cannot leave it unchanged.
+  var used = Object.create(mappings.usedPseudonyms);
+  used[trimmed] = true;
   var pseudonym;
   switch (type) {
     case "name":
-      pseudonym = generatePersonPseudonym(trimmed, mappings.usedPseudonyms);
+      pseudonym = generatePersonPseudonym(trimmed, used);
       break;
     case "org":
       // Check if this org/fund name is related to an existing org
@@ -211,9 +217,9 @@ function getOrCreatePseudonym(domain, value, type, mappings, phoneCounter) {
       // matches "Kim Family Trust" → derive from its pseudonym "Kelp"
       var orgAssoc = findOrgAssociation_(trimmed, mappings);
       if (orgAssoc) {
-        pseudonym = deriveRelatedOrgName_(orgAssoc, mappings.usedPseudonyms);
+        pseudonym = deriveRelatedOrgName_(orgAssoc, used);
       } else {
-        pseudonym = generateOrgPseudonym(trimmed, mappings.usedPseudonyms);
+        pseudonym = generateOrgPseudonym(trimmed, used);
       }
       break;
     case "email":
@@ -224,15 +230,29 @@ function getOrCreatePseudonym(domain, value, type, mappings, phoneCounter) {
       } else {
         var localPart = trimmed.split("@")[0];
         pseudonym = generateEmailPseudonym(
-          generatePersonPseudonym(localPart, mappings.usedPseudonyms)
+          generatePersonPseudonym(localPart, used)
         );
       }
       break;
     case "phone":
-      pseudonym = generatePhonePseudonym(trimmed, phoneCounter || 1);
+      var counter = phoneCounter || 1;
+      var initial = generatePhonePseudonym(trimmed, counter);
+      pseudonym = initial;
+      while (used[pseudonym] || mappings.byPseudonym[pseudonym.toLowerCase()]) {
+        pseudonym = generatePhonePseudonym(trimmed, ++counter);
+        if (pseudonym === initial) throw new Error("No unused phone pseudonyms remain in this format.");
+      }
       break;
     default:
-      pseudonym = generatePersonPseudonym(trimmed, mappings.usedPseudonyms);
+      pseudonym = generatePersonPseudonym(trimmed, used);
+  }
+
+  if (type === "email") {
+    var base = pseudonym.split("@")[0];
+    for (var suffix = 2; pseudonym === trimmed.toLowerCase() ||
+         mappings.byPseudonym[pseudonym.toLowerCase()]; suffix++) {
+      pseudonym = base + "." + suffix + "@example.com";
+    }
   }
 
   // Save to mapping sheet and update in-memory cache
@@ -257,7 +277,8 @@ function getOrCreatePseudonym(domain, value, type, mappings, phoneCounter) {
 
       for (var s = 0; s < subMappings.length; s++) {
         var sub = subMappings[s];
-        if (!mappings.byOriginal[sub.original] && !mappings.byOriginal[sub.original.toLowerCase()]) {
+        if (!mappings.byOriginal[sub.original.toLowerCase()] &&
+            !mappings.byPseudonym[sub.pseudo.toLowerCase()]) {
           saveMappingToCache_(domain, sub.original, sub.pseudo, "name", mappings);
         }
       }
@@ -424,7 +445,7 @@ function findEmailAssociation_(email, mappings) {
  * @return {Object} Combined { byOriginal, byPseudonym, usedPseudonyms }
  */
 function loadAllMappings() {
-  var combined = { byOriginal: {}, byPseudonym: {}, usedPseudonyms: {} };
+  var combined = { byOriginal: Object.create(null), byPseudonym: Object.create(null), usedPseudonyms: Object.create(null) };
   var domains = getDomains();
 
   for (var d = 0; d < domains.length; d++) {
@@ -434,7 +455,7 @@ function loadAllMappings() {
       if (!combined.byOriginal[key]) {
         combined.byOriginal[key] = m.byOriginal[key];
       } else if (combined.byOriginal[key].pseudonym !== m.byOriginal[key].pseudonym) {
-        Logger.log("Warning: cross-domain conflict for '" + key + "' — keeping first-seen pseudonym");
+        Logger.log("Cross-category mapping conflict. Keeping the first match.");
       }
     }
     for (var key in m.byPseudonym) {
@@ -466,4 +487,13 @@ function countPhoneMappings_(mappings) {
     }
   }
   return count;
+}
+
+function writeSheetText_(cell, value) {
+  cell.setRichTextValue(SpreadsheetApp.newRichTextValue().setText(value).build());
+}
+
+function isPreppedFile_(name, description) {
+  if (name === "File Prep incomplete copy" || / - Pre-Restore Backup$/.test(name)) return false;
+  return description.indexOf("[FILE_PREP_PREPPED]") !== -1 || / - Prepped$/.test(name);
 }

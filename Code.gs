@@ -70,8 +70,7 @@ function showSidebar() {
  */
 function getDocumentMode() {
   try {
-    SpreadsheetApp.getActiveSpreadsheet();
-    return "sheets";
+    return SpreadsheetApp.getActiveSpreadsheet() ? "sheets" : "docs";
   } catch (e) {
     return "docs";
   }
@@ -83,7 +82,9 @@ function getDocumentMode() {
  */
 function quickProtect() {
   var props = PropertiesService.getUserProperties();
-  var lastConfig = props.getProperty("FILE_PREP_LAST_CONFIG");
+  var mode = getDocumentMode();
+  var key = "FILE_PREP_LAST_CONFIG_" + mode;
+  var lastConfig = props.getProperty(key);
 
   if (!lastConfig) {
     try {
@@ -102,7 +103,7 @@ function quickProtect() {
   try {
     config = JSON.parse(lastConfig);
   } catch (parseErr) {
-    props.deleteProperty("FILE_PREP_LAST_CONFIG");
+    props.deleteProperty(key);
     try {
       SpreadsheetApp.getUi().alert(
         "Saved settings are corrupted and have been cleared. Please use the sidebar to set up protection again."
@@ -114,8 +115,6 @@ function quickProtect() {
     }
     return;
   }
-  var mode = getDocumentMode();
-
   var result;
   if (mode === "sheets") {
     result = anonymizeSheet(config);
@@ -142,7 +141,7 @@ function quickProtect() {
  *
  * @param {Object} config - The config object used for the last protect
  */
-function saveLastConfig(config) {
+function saveLastConfig_(mode, config) {
   var props = PropertiesService.getUserProperties();
-  props.setProperty("FILE_PREP_LAST_CONFIG", JSON.stringify(config));
+  props.setProperty("FILE_PREP_LAST_CONFIG_" + mode, JSON.stringify(config));
 }

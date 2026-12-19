@@ -228,7 +228,7 @@ function generatePhonePseudonym(realPhone, counter) {
     return "555-000-" + suffix;
   }
   if (/\d{10}/.test(realPhone.replace(/\D/g, ""))) {
-    return "5550000" + suffix;
+    return "555000" + suffix;
   }
   // Generic fallback
   return "555-000-" + suffix;
