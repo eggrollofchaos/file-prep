@@ -563,9 +563,9 @@
             select.value = name;
             input.value = '';
             document.getElementById('addDomainRow').style.display = 'none';
-            showStatus('success', 'Category "' + escapeHtml(name) + '" added.');
+            showStatus('success', 'Category "' + name + '" added.');
           } else {
-            showStatus('info', 'Category "' + escapeHtml(name) + '" already exists.');
+            showStatus('info', 'Category "' + name + '" already exists.');
           }
         })
         .withFailureHandler(function(err) {
@@ -627,11 +627,9 @@
           hideSpinner();
           enableButtons();
           if (result.success) {
-            showStatus('success',
-              'Done! <a href="' + result.copyUrl + '" target="_blank">Open prepped copy</a>'
-              + '<br><small>' + result.stats.anonymized + ' cells prepped'
+            showProtectedCopy(result.copyUrl,
+              result.stats.anonymized + ' cells prepped'
               + (result.stats.newMappings > 0 ? ', ' + result.stats.newMappings + ' new terms added' : '')
-              + '</small>'
             );
           }
         })
@@ -652,10 +650,7 @@
           hideSpinner();
           enableButtons();
           if (result.success) {
-            showStatus('success',
-              'Done! <a href="' + result.copyUrl + '" target="_blank">Open prepped copy</a>'
-              + '<br><small>' + result.stats.termsFound + ' terms replaced</small>'
-            );
+            showProtectedCopy(result.copyUrl, result.stats.termsFound + ' terms replaced');
           }
         })
         .withFailureHandler(function(err) {
@@ -694,7 +689,7 @@
               showStatus('error', result.error || 'Restore failed.');
             } else {
               showStatus('success',
-                'Restored! ' + result.stats.restored + ' values replaced back to originals.'
+                'Values restored: ' + result.stats.restored + '.'
               );
             }
           })
@@ -742,11 +737,23 @@
     function showStatus(type, msg) {
       var el = document.getElementById('status');
       el.className = 'status ' + type;
-      el.innerHTML = msg;
+      el.textContent = msg;
       // Auto-hide after 10 seconds for success/info
       if (type !== 'error') {
-        setTimeout(function() { el.className = 'status'; el.innerHTML = ''; }, 10000);
+        setTimeout(function() { el.className = 'status'; el.textContent = ''; }, 10000);
       }
+    }
+
+    function showProtectedCopy(url, summary) {
+      showStatus('success', 'Done! ');
+      var link = document.createElement('a');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = 'Open prepped copy';
+      var details = document.createElement('small');
+      details.textContent = summary;
+      document.getElementById('status').append(link, document.createElement('br'), details);
     }
 
     function showSpinner(text) {
@@ -775,7 +782,7 @@
     function escapeHtml(str) {
       var div = document.createElement('div');
       div.textContent = str;
-      return div.innerHTML;
+      return div.innerHTML.replace(/"/g, '&quot;');
     }
   </script>
 </body>

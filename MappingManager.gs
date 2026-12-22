@@ -251,7 +251,7 @@ function getOrCreatePseudonym(domain, value, type, mappings, phoneCounter) {
 
   if (type === "email") {
     var base = pseudonym.split("@")[0];
-    for (var suffix = 2; pseudonym === trimmed.toLowerCase() ||
+    for (var suffix = 2; used[pseudonym.toLowerCase()] ||
          mappings.byPseudonym[pseudonym.toLowerCase()]; suffix++) {
       pseudonym = base + "." + suffix + "@example.com";
     }
