@@ -31,8 +31,7 @@ function getMappingSpreadsheet() {
       ss.getName();
       return ss;
     } catch (e) {
-      // Sheet was deleted or access revoked; create a new one
-      Logger.log("Mapping sheet not found, creating new one: " + e.message);
+      throw new Error("File Prep cannot open the mapping sheet. Restore access before continuing.");
     }
   }
 
@@ -71,7 +70,7 @@ function createMappingSpreadsheet_() {
   var props = PropertiesService.getUserProperties();
   props.setProperty(MAPPING_SHEET_PROPERTY_KEY_, ss.getId());
 
-  Logger.log("Created mapping sheet: " + ss.getUrl());
+  Logger.log("Created File Prep mapping sheet.");
   return ss;
 }
 
@@ -132,9 +131,9 @@ function loadMappings(domain) {
   var ss = getMappingSpreadsheet();
   var sheet = ss.getSheetByName(domain);
 
-  var result = { byOriginal: {}, byPseudonym: {}, usedPseudonyms: {} };
+  var result = { byOriginal: Object.create(null), byPseudonym: Object.create(null), usedPseudonyms: Object.create(null) };
 
-  if (!sheet) return result;
+  if (!sheet) throw new Error("The mapping category no longer exists. Select an existing category.");
 
   var lastRow = sheet.getLastRow();
   if (lastRow <= 1) return result; // Only header row
@@ -150,9 +149,15 @@ function loadMappings(domain) {
 
     result.byOriginal[original] = { pseudonym: pseudonym, type: type };
     result.byOriginal[original.toLowerCase()] = { pseudonym: pseudonym, type: type };
-    result.byPseudonym[pseudonym] = { original: original, type: type };
-    result.byPseudonym[pseudonym.toLowerCase()] = { original: original, type: type };
+    var key = pseudonym.toLowerCase();
+    var reverse = result.byPseudonym[key];
+    var entry = { original: original, type: type, pseudonym: pseudonym,
+      ambiguous: !!reverse && (reverse.ambiguous || reverse.original !== original) };
+    result.byPseudonym[pseudonym] = entry;
+    result.byPseudonym[key] = entry;
+    result.usedPseudonyms[original.toLowerCase()] = true;
     result.usedPseudonyms[pseudonym] = true;
+    result.usedPseudonyms[key] = true;
   }
 
   return result;
@@ -177,7 +182,7 @@ function addMapping(domain, original, pseudonym, type) {
 
   var nextRow = sheet.getLastRow() + 1;
   var now = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd HH:mm");
-  sheet.getRange(nextRow, 1, 1, 4).setValues([[original, pseudonym, type, now]]);
+  writeSheetText_(sheet.getRange(nextRow, 1, 1, 4), [[original, pseudonym, type, now]]);
 }
 
 /**
@@ -199,11 +204,14 @@ function getOrCreatePseudonym(domain, value, type, mappings, phoneCounter) {
   var existing = mappings.byOriginal[trimmed] || mappings.byOriginal[trimmed.toLowerCase()];
   if (existing) return existing.pseudonym;
 
-  // Generate new pseudonym
+  // Reserve the source text too, so a generated alias cannot leave it unchanged.
+  var used = Object.create(mappings.usedPseudonyms);
+  used[trimmed] = true;
+  used[trimmed.toLowerCase()] = true;
   var pseudonym;
   switch (type) {
     case "name":
-      pseudonym = generatePersonPseudonym(trimmed, mappings.usedPseudonyms);
+      pseudonym = generatePersonPseudonym(trimmed, used);
       break;
     case "org":
       // Check if this org/fund name is related to an existing org
@@ -211,9 +219,9 @@ function getOrCreatePseudonym(domain, value, type, mappings, phoneCounter) {
       // matches "Kim Family Trust" → derive from its pseudonym "Kelp"
       var orgAssoc = findOrgAssociation_(trimmed, mappings);
       if (orgAssoc) {
-        pseudonym = deriveRelatedOrgName_(orgAssoc, mappings.usedPseudonyms);
+        pseudonym = deriveRelatedOrgName_(orgAssoc, used);
       } else {
-        pseudonym = generateOrgPseudonym(trimmed, mappings.usedPseudonyms);
+        pseudonym = generateOrgPseudonym(trimmed, used);
       }
       break;
     case "email":
@@ -224,15 +232,29 @@ function getOrCreatePseudonym(domain, value, type, mappings, phoneCounter) {
       } else {
         var localPart = trimmed.split("@")[0];
         pseudonym = generateEmailPseudonym(
-          generatePersonPseudonym(localPart, mappings.usedPseudonyms)
+          generatePersonPseudonym(localPart, used)
         );
       }
       break;
     case "phone":
-      pseudonym = generatePhonePseudonym(trimmed, phoneCounter || 1);
+      var counter = phoneCounter || 1;
+      var initial = generatePhonePseudonym(trimmed, counter);
+      pseudonym = initial;
+      while (used[pseudonym] || mappings.byPseudonym[pseudonym.toLowerCase()]) {
+        pseudonym = generatePhonePseudonym(trimmed, ++counter);
+        if (pseudonym === initial) throw new Error("No unused phone pseudonyms remain in this format.");
+      }
       break;
     default:
-      pseudonym = generatePersonPseudonym(trimmed, mappings.usedPseudonyms);
+      pseudonym = generatePersonPseudonym(trimmed, used);
+  }
+
+  if (type === "email") {
+    var base = pseudonym.split("@")[0];
+    for (var suffix = 2; used[pseudonym.toLowerCase()] ||
+         mappings.byPseudonym[pseudonym.toLowerCase()]; suffix++) {
+      pseudonym = base + "." + suffix + "@example.com";
+    }
   }
 
   // Save to mapping sheet and update in-memory cache
@@ -257,7 +279,8 @@ function getOrCreatePseudonym(domain, value, type, mappings, phoneCounter) {
 
       for (var s = 0; s < subMappings.length; s++) {
         var sub = subMappings[s];
-        if (!mappings.byOriginal[sub.original] && !mappings.byOriginal[sub.original.toLowerCase()]) {
+        if (!mappings.byOriginal[sub.original.toLowerCase()] &&
+            !mappings.byPseudonym[sub.pseudo.toLowerCase()]) {
           saveMappingToCache_(domain, sub.original, sub.pseudo, "name", mappings);
         }
       }
@@ -277,7 +300,9 @@ function saveMappingToCache_(domain, original, pseudonym, type, mappings) {
   mappings.byOriginal[original.toLowerCase()] = { pseudonym: pseudonym, type: type, original: original };
   mappings.byPseudonym[pseudonym] = { original: original, type: type, pseudonym: pseudonym };
   mappings.byPseudonym[pseudonym.toLowerCase()] = { original: original, type: type, pseudonym: pseudonym };
+  mappings.usedPseudonyms[original.toLowerCase()] = true;
   mappings.usedPseudonyms[pseudonym] = true;
+  mappings.usedPseudonyms[pseudonym.toLowerCase()] = true;
 }
 
 /**
@@ -303,7 +328,7 @@ function findOrgAssociation_(orgName, mappings) {
     // Skip if it's the same value
     if (origLower === nameLower) continue;
 
-    var origTokens = origLower.split(/[\s&,.\-']+/).filter(function(t) { return t.length > 2; });
+    var origTokens = origLower.split(/[\s&,.\-']+/).filter(function(t) { return t.length > 2 && !/^(foundation|fund|trust|group|company|partners|family|corporation|inc|llc)$/.test(t); });
 
     var score = 0;
     var matchedTokens = 0;
@@ -339,7 +364,7 @@ function findOrgAssociation_(orgName, mappings) {
 function deriveRelatedOrgName_(basePseudonym, usedPseudonyms) {
   for (var n = 2; n < 999; n++) {
     var candidate = basePseudonym + " " + n;
-    if (!usedPseudonyms[candidate]) {
+    if (!usedPseudonyms[candidate] && !usedPseudonyms[candidate.toLowerCase()]) {
       return candidate;
     }
   }
@@ -424,7 +449,7 @@ function findEmailAssociation_(email, mappings) {
  * @return {Object} Combined { byOriginal, byPseudonym, usedPseudonyms }
  */
 function loadAllMappings() {
-  var combined = { byOriginal: {}, byPseudonym: {}, usedPseudonyms: {} };
+  var combined = { byOriginal: Object.create(null), byPseudonym: Object.create(null), usedPseudonyms: Object.create(null) };
   var domains = getDomains();
 
   for (var d = 0; d < domains.length; d++) {
@@ -434,7 +459,7 @@ function loadAllMappings() {
       if (!combined.byOriginal[key]) {
         combined.byOriginal[key] = m.byOriginal[key];
       } else if (combined.byOriginal[key].pseudonym !== m.byOriginal[key].pseudonym) {
-        Logger.log("Warning: cross-domain conflict for '" + key + "' — keeping first-seen pseudonym");
+        Logger.log("Cross-category mapping conflict. Keeping the first match.");
       }
     }
     for (var key in m.byPseudonym) {
@@ -466,4 +491,48 @@ function countPhoneMappings_(mappings) {
     }
   }
   return count;
+}
+
+function writeSheetText_(range, values) {
+  range.setRichTextValues(values.map(function(row) {
+    return row.map(function(value) {
+      return SpreadsheetApp.newRichTextValue().setText(value).build();
+    });
+  }));
+}
+
+function isPreppedFile_(name, description) {
+  if (name === "File Prep incomplete copy" || / - Pre-Restore Backup$/.test(name)) return false;
+  return description.indexOf("[FILE_PREP_PREPPED]") !== -1;
+}
+
+function markPreppedFile_(file, domain) {
+  var description = (file.getDescription() || "").split("\n").filter(function(line) {
+    return !/^\[FILE_PREP_(?:PREPPED|CATEGORY:.*|RESTORE_STARTED)\]$/.test(line);
+  }).join("\n").trim();
+  var marker = "[FILE_PREP_CATEGORY:" + encodeURIComponent(domain) + "]";
+  file.setDescription([description, "[FILE_PREP_PREPPED]", marker].filter(Boolean).join("\n"));
+}
+
+function restoreCategory_(description, requested) {
+  var match = description.match(/^\[FILE_PREP_CATEGORY:([^\]]+)\]$/m);
+  if (!match) {
+    if (!requested) throw new Error("Select the category used to protect this copy.");
+    return requested;
+  }
+  var category = decodeURIComponent(match[1]);
+  if (requested && requested !== category) {
+    throw new Error("Select the same mapping category used to protect this copy.");
+  }
+  return category;
+}
+
+function loadRestoreMappings_(description, requested) {
+  var mappings = loadMappings(restoreCategory_(description, requested));
+  if (Object.keys(mappings.byPseudonym).some(function(alias) {
+    return mappings.byPseudonym[alias].ambiguous;
+  })) {
+    throw new Error("This category contains ambiguous aliases. Review the mapping sheet before restoring.");
+  }
+  return mappings;
 }

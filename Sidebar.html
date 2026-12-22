@@ -232,7 +232,7 @@
 <body>
 
   <h2>File Prep</h2>
-  <p class="subtitle">Prepare documents for external review</p>
+  <p class="subtitle">Replace selected identifiers with aliases</p>
 
   <!-- Status message area -->
   <div id="status" class="status"></div>
@@ -297,7 +297,7 @@
       <div class="section">
         <div class="section-title">Recognized Terms</div>
         <div id="docFoundList">
-          <p style="color:#5f6368; font-size:12px">Click "Scan" to find known terms</p>
+          <p style="color:#5f6368; font-size:12px">Scan the first tab for terms in the selected category.</p>
         </div>
         <button class="btn btn-secondary" style="margin-top:8px" onclick="scanDoc()">Scan this document</button>
       </div>
@@ -337,6 +337,7 @@
   <script>
     // ─── State ───
     var detectedFields = [];
+    var scannedSheet = null;
     var customRanges = [];  // { range, type }
     var docNewTerms = [];   // { original, type }
     var isSheetMode = true;
@@ -355,6 +356,9 @@
             select.appendChild(opt);
           });
         })
+        .withFailureHandler(function(err) {
+          showStatus('error', 'Could not load mapping categories: ' + err.message);
+        })
         .getDomains();
 
       // Detect if we're in Sheets or Docs
@@ -369,23 +373,36 @@
             scanFields();
           }
         })
+        .withFailureHandler(function(err) {
+          showStatus('error', 'Could not determine file type: ' + err.message);
+        })
         .getDocumentMode();
     };
 
     // ─── Sheets: Field Scanning ───
     function scanFields() {
+      var previousSheet = scannedSheet;
+      scannedSheet = null;
+      detectedFields = [];
+      renderDetectedFields();
       showSpinner('Scanning headers...');
       google.script.run
-        .withSuccessHandler(function(fields) {
+        .withSuccessHandler(function(scan) {
           hideSpinner();
-          detectedFields = fields;
+          detectedFields = scan.ranges;
+          scannedSheet = { spreadsheetId: scan.spreadsheetId, sheetId: scan.sheetId };
+          if (!previousSheet || previousSheet.spreadsheetId !== scan.spreadsheetId ||
+              previousSheet.sheetId !== scan.sheetId) {
+            customRanges = [];
+            renderCustomRanges();
+          }
           renderDetectedFields();
         })
         .withFailureHandler(function(err) {
           hideSpinner();
           showStatus('error', 'Scan failed: ' + err.message);
         })
-        .autoDetectFields();
+        .scanSheetFields();
     }
 
     function renderDetectedFields() {
@@ -429,6 +446,10 @@
       var typeSelect = document.getElementById('customRangeType');
       var range = input.value.trim();
       if (!range) return;
+      if (!scannedSheet) {
+        showStatus('error', 'Scan this tab before adding ranges.');
+        return;
+      }
 
       customRanges.push({ range: range, type: typeSelect.value });
       input.value = '';
@@ -445,7 +466,7 @@
       var html = '';
       customRanges.forEach(function(r, idx) {
         html += '<span class="range-tag">'
-          + r.range + ' (' + r.type + ')'
+          + escapeHtml(r.range) + ' (' + r.type + ')'
           + '<span class="remove" onclick="removeCustomRange(' + idx + ')">&times;</span>'
           + '</span>';
       });
@@ -454,6 +475,11 @@
 
     // ─── Docs: Scanning ───
     function scanDoc() {
+      var domain = document.getElementById('domainSelect').value;
+      if (!domain) {
+        showStatus('error', 'Select a category before scanning.');
+        return;
+      }
       showSpinner('Scanning document...');
       google.script.run
         .withSuccessHandler(function(found) {
@@ -464,7 +490,7 @@
           hideSpinner();
           showStatus('error', 'Scan failed: ' + err.message);
         })
-        .scanDocForIdentifiers();
+        .scanDocForIdentifiers(domain);
     }
 
     function renderDocFound(found) {
@@ -542,6 +568,9 @@
             showStatus('info', 'Category "' + name + '" already exists.');
           }
         })
+        .withFailureHandler(function(err) {
+          showStatus('error', 'Could not add the category: ' + err.message);
+        })
         .addDomain(name);
     }
 
@@ -598,11 +627,9 @@
           hideSpinner();
           enableButtons();
           if (result.success) {
-            showStatus('success',
-              'Done! <a href="' + result.copyUrl + '" target="_blank">Open prepped copy</a>'
-              + '<br><small>' + result.stats.anonymized + ' cells prepped'
+            showProtectedCopy(result.copyUrl,
+              result.stats.anonymized + ' cells prepped'
               + (result.stats.newMappings > 0 ? ', ' + result.stats.newMappings + ' new terms added' : '')
-              + '</small>'
             );
           }
         })
@@ -611,7 +638,7 @@
           enableButtons();
           showStatus('error', 'Failed: ' + err.message);
         })
-        .anonymizeSheet({ ranges: ranges, fieldTypes: fieldTypes, domain: domain });
+        .anonymizeSheet({ ranges: ranges, fieldTypes: fieldTypes, domain: domain, target: scannedSheet });
     }
 
     function protectDoc(domain) {
@@ -623,10 +650,7 @@
           hideSpinner();
           enableButtons();
           if (result.success) {
-            showStatus('success',
-              'Done! <a href="' + result.copyUrl + '" target="_blank">Open prepped copy</a>'
-              + '<br><small>' + result.stats.termsFound + ' terms replaced</small>'
-            );
+            showProtectedCopy(result.copyUrl, result.stats.termsFound + ' terms replaced');
           }
         })
         .withFailureHandler(function(err) {
@@ -640,6 +664,10 @@
     // ─── Restore (De-anonymize) ───
     function restore() {
       var domain = document.getElementById('domainSelect').value;
+      if (!domain) {
+        showStatus('error', 'Select the category used to protect this copy.');
+        return;
+      }
 
       if (!confirm('This will replace all prepped terms in the current file with original values. Continue?')) {
         return;
@@ -661,7 +689,7 @@
               showStatus('error', result.error || 'Restore failed.');
             } else {
               showStatus('success',
-                'Restored! ' + result.stats.restored + ' values replaced back to originals.'
+                'Values restored: ' + result.stats.restored + '.'
               );
             }
           })
@@ -670,7 +698,7 @@
             enableButtons();
             showStatus('error', 'Restore failed: ' + err.message);
           })
-          .restoreSheet({ ranges: ranges, domain: domain || null });
+          .restoreSheet({ ranges: ranges, domain: domain, target: scannedSheet });
       } else {
         google.script.run
           .withSuccessHandler(function(result) {
@@ -699,6 +727,9 @@
         .withSuccessHandler(function(url) {
           window.open(url, '_blank');
         })
+        .withFailureHandler(function(err) {
+          showStatus('error', 'Could not open the mapping sheet: ' + err.message);
+        })
         .getMappingSheetUrl();
     }
 
@@ -706,11 +737,23 @@
     function showStatus(type, msg) {
       var el = document.getElementById('status');
       el.className = 'status ' + type;
-      el.innerHTML = msg;
+      el.textContent = msg;
       // Auto-hide after 10 seconds for success/info
       if (type !== 'error') {
-        setTimeout(function() { el.className = 'status'; el.innerHTML = ''; }, 10000);
+        setTimeout(function() { el.className = 'status'; el.textContent = ''; }, 10000);
       }
+    }
+
+    function showProtectedCopy(url, summary) {
+      showStatus('success', 'Done! ');
+      var link = document.createElement('a');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = 'Open prepped copy';
+      var details = document.createElement('small');
+      details.textContent = summary;
+      document.getElementById('status').append(link, document.createElement('br'), details);
     }
 
     function showSpinner(text) {
@@ -739,7 +782,7 @@
     function escapeHtml(str) {
       var div = document.createElement('div');
       div.textContent = str;
-      return div.innerHTML;
+      return div.innerHTML.replace(/"/g, '&quot;');
     }
   </script>
 </body>

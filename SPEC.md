@@ -1,7 +1,7 @@
 # File Prep — Requirements Specification
 
 ## Overview
-"File Prep" is a private Google Workspace Editor Add-on that anonymizes sensitive identifier fields in Google Sheets and Docs, enabling safe use of external tools for analysis and reporting. A persistent mapping table allows consistent, reversible pseudonym replacement across documents.
+"File Prep" is an experimental Google Workspace Editor Add-on that replaces selected identifiers with reversible pseudonyms in Sheets and Docs. A persistent mapping table allows consistent, reversible pseudonym replacement across documents.
 
 ## Core Workflow
 1. User opens a Google Sheet or Doc containing sensitive data
@@ -9,8 +9,8 @@
 3. **For Sheets:** User selects (or confirms auto-suggested) ranges containing sensitive identifiers
 4. **For Docs:** Add-on scans for known identifiers from the mapping table
 5. User clicks **"Protect"** → Add-on creates an anonymized *copy* of the document
-6. User works with the anonymized copy externally (e.g., uploads to analysis tools)
-7. User pastes results back into a Sheet/Doc, clicks **"Restore"** → pseudonyms are replaced with real values
+6. User reviews the whole copy and handles it under their organization’s data rules
+7. User opens the prepped copy, selects the original category, and clicks **"Restore"** to replace matching aliases in place
 
 ## Anonymization Strategy
 
@@ -37,22 +37,22 @@
 - Collisions auto-resolved (if "Magnolia" is taken, next M-org gets "Meridian")
 
 ## Mapping Sheet
-- Dedicated private Google Sheet, accessible only to the user
+- Dedicated Google Sheet containing originals and aliases. Keep its sharing restricted.
 - **One tab per domain:** Funders, Participants, Organizations, etc.
 - **Columns:** Original Value | Pseudonym | Type (name/email/phone/org) | Date Added
-- Persistent across all documents — same person always gets the same pseudonym
+- Persistent within an Apps Script project and user account. A category reuses mappings for matching text.
 - User can manually edit pseudonyms at any time
 
 ## Google Sheets Behavior
 - Operates on **one tab (sheet) at a time**
 - Supports **multiple non-contiguous ranges** per tab (e.g., A1:A101, B103:B141)
 - **Auto-suggest:** Scans header rows for known field names (Name, Email, Phone, Organization, etc.), suggests matching ranges; user confirms, edits, removes, or adds custom ranges
-- **Skips dynamic content:** Detects and skips Pivot Tables, charts, and formula-generated ranges; notifies user
+- **Preserves formula cells:** Protect and Restore skip cells containing formulas. Other generated content, including pivot output, has no blanket exclusion.
 - Creates an anonymized **copy** of the entire spreadsheet (with selected tab anonymized)
 
 ## Google Docs Behavior
 - Uses **find-and-replace** approach against the mapping table
-- Scans entire document body, headers, footers
+- Scan, Protect and Restore inspect the first tab’s body, header and footer using the selected category.
 - Creates an anonymized **copy** of the document
 - Also supports "Restore" on a doc that contains pseudonyms
 
@@ -61,7 +61,7 @@
 - **Neutral language:** "Protect" / "Restore" / "File Prep"
 - **Sheets mode:**
   - Auto-detected field suggestions with checkboxes
-  - Manual range input (supports multiple comma-separated ranges)
+  - Manual range input (add each range separately)
   - Domain selector (which mapping tab to use: Funders, Participants, etc.)
   - "Protect" button → creates anonymized copy
   - "Restore" button → de-anonymizes pasted content in current sheet
@@ -71,8 +71,7 @@
   - "Restore" button → de-anonymizes current document
 - **Settings section:**
   - Link to open/create the mapping sheet
-  - Manage known field names for auto-detection
-  - Manage domain tabs
+    - Manage domain tabs
 
 ## Technical Architecture
 - **Platform:** Google Apps Script (Editor Add-on)
@@ -93,7 +92,7 @@
 - ✅ Mnemonic pseudonyms (initial-preserving)
 - ✅ Auto-suggest header detection for Sheets
 - ✅ Multiple range selection
-- ✅ Pivot Table / chart detection and skip
+- ✅ Formula cell preservation during range processing
 - ✅ Sidebar UI with Protect/Restore
 - ❌ Google Slides (v2)
 - ❌ Email anonymization (v2)
@@ -101,6 +100,6 @@
 - ❌ Direct Salesforce integration (v2)
 
 ## Target Users & Privacy Posture
-- Designed for non-technical Google Sheets and Google Docs users who need reversible PII anonymization before external analysis.
-- Documents are anonymized into separate `- Prepped` copies so source files stay untouched; shared documents should be reviewed and restored before distribution.
+- Designed for non-technical Google Sheets and Google Docs users who need reversible replacement of selected identifiers.
+- Protect operates on separate copies. Restore edits a prepped copy in place. See the [privacy and coverage limits](README.md#what-the-copy-can-still-contain) before sharing.
 - All sample files in `test-data/` are 100% synthetic fixtures generated programmatically for testing.

@@ -27,21 +27,8 @@ function getUniqueMappingEntries_(mappings) {
     if (seen[lowerKey]) continue;
     seen[lowerKey] = true;
 
-    // Prefer the original-cased version for display
-    // The original-case key is the one that doesn't equal its lowercase (unless it was already lowercase)
-    var displayKey = key;
-    if (key === lowerKey) {
-      // Check if there's a mixed-case version stored
-      for (var k2 in mappings.byOriginal) {
-        if (k2.toLowerCase() === lowerKey && k2 !== lowerKey) {
-          displayKey = k2;
-          break;
-        }
-      }
-    }
-
     entries.push({
-      original: displayKey,
+      original: entry.original || key,
       pseudonym: entry.pseudonym,
       type: entry.type
     });
@@ -56,42 +43,25 @@ function getUniqueMappingEntries_(mappings) {
  *
  * This is used for the sidebar preview before anonymizing.
  *
+ * @param {string} domain - Mapping category selected for Protect
  * @return {Object[]} Array of { original, pseudonym, type, count }
  */
-function scanDocForIdentifiers() {
+function scanDocForIdentifiers(domain) {
+  if (!domain) throw new Error("Select a mapping category before scanning.");
   var doc = DocumentApp.getActiveDocument();
-  var body = doc.getBody();
-  var bodyText = body.getText();
-  var bodyTextLower = bodyText.toLowerCase();
-
-  // Load all mappings across all domains
-  var mappings = loadAllMappings();
-  var entries = getUniqueMappingEntries_(mappings);
-  var found = [];
-
-  for (var i = 0; i < entries.length; i++) {
-    var searchLower = entries[i].original.toLowerCase();
+  var sections = docTextSections_(doc);
+  return getUniqueMappingEntries_(loadMappings(domain)).map(function(entry) {
+    var pattern = docTermPattern_(entry.original);
     var count = 0;
-    var idx = 0;
-
-    while ((idx = bodyTextLower.indexOf(searchLower, idx)) !== -1) {
-      count++;
-      idx += searchLower.length;
-    }
-
-    if (count > 0) {
-      found.push({
-        original: entries[i].original,
-        pseudonym: entries[i].pseudonym,
-        type: entries[i].type,
-        count: count
-      });
-    }
-  }
-
-  // Sort by count descending
-  found.sort(function(a, b) { return b.count - a.count; });
-  return found;
+    sections.forEach(function(section) {
+      for (var hit = section.findText(pattern); hit; hit = section.findText(pattern, hit)) {
+        count++;
+      }
+    });
+    return { original: entry.original, pseudonym: entry.pseudonym, type: entry.type, count: count };
+  }).filter(function(entry) {
+    return entry.count > 0;
+  }).sort(function(a, b) { return b.count - a.count; });
 }
 
 /**
@@ -99,7 +69,7 @@ function scanDocForIdentifiers() {
  * all known identifiers with pseudonyms.
  *
  * @param {Object} config - {
- *   domain: "Funders",           // optional: limit to specific domain
+ *   domain: "Funders",           // mapping category
  *   additionalTerms: [           // optional: new terms to add
  *     { original: "Jane Doe", type: "name" }
  *   ]
@@ -110,78 +80,42 @@ function anonymizeDoc(config) {
   config = config || {};
   var doc = DocumentApp.getActiveDocument();
 
-  // Load mappings
-  var mappings;
-  if (config.domain) {
-    mappings = loadMappings(config.domain);
-  } else {
-    mappings = loadAllMappings();
-  }
+  var domain = config.domain || "Funders";
+  var mappings = loadMappings(domain);
 
   // Process any additional terms first (add to mappings)
   var additionalTerms = config.additionalTerms || [];
   var phoneCounter = countPhoneMappings_(mappings) + 1;
-  var domain = config.domain || "Funders";
-
   for (var i = 0; i < additionalTerms.length; i++) {
     var term = additionalTerms[i];
     getOrCreatePseudonym(domain, term.original, term.type, mappings, phoneCounter);
     if (term.type === "phone") phoneCounter++;
   }
 
-  // Create a copy of the document
+  var terms = getUniqueMappingEntries_(mappings).map(function(entry) {
+    return { source: entry.original, replacement: entry.pseudonym };
+  });
+  var sections = docTextSections_(doc);
+  if (!terms.some(function(term) {
+    var pattern = docTermPattern_(term.source);
+    return sections.some(function(section) { return section.findText(pattern); });
+  })) {
+    throw new Error("No mapped terms matched. Scan the first tab or add terms before protecting.");
+  }
+
   var file = DriveApp.getFileById(doc.getId());
-  var copy = file.makeCopy(doc.getName() + " - Prepped");
+  var copy = file.makeCopy("File Prep incomplete copy");
   var copyDoc = DocumentApp.openById(copy.getId());
-
-  // Mark the copy so restore can verify it without relying on filename
-  copy.setDescription((copy.getDescription() || "") + "\n[FILE_PREP_PREPPED]");
-
-  var stats = { replacements: 0, termsFound: 0 };
-
-  // Build replacement list from de-duplicated entries
-  var entries = getUniqueMappingEntries_(mappings);
-
-  // Sort by length descending to avoid partial replacement issues
-  // (e.g., "Sarah Johnson" should be replaced before "Sarah")
-  entries.sort(function(a, b) { return b.original.length - a.original.length; });
-
-  // Perform replacements in the copy
-  var copyBody = copyDoc.getBody();
-
-  for (var r = 0; r < entries.length; r++) {
-    var escaped = escapeRegex_(entries[r].original);
-    var pattern = "(?i)" + addWordBoundaries_(entries[r].original, escaped);
-    var found = copyBody.findText(pattern);
-    if (found) {
-      stats.termsFound++;
-      copyBody.replaceText(pattern, entries[r].pseudonym);
-      stats.replacements++;
-    }
-  }
-
-  // Also process headers and footers
-  var header = copyDoc.getHeader();
-  var footer = copyDoc.getFooter();
-
-  if (header) {
-    for (var r = 0; r < entries.length; r++) {
-      var hEscaped = escapeRegex_(entries[r].original);
-      var hPattern = "(?i)" + addWordBoundaries_(entries[r].original, hEscaped);
-      header.replaceText(hPattern, entries[r].pseudonym);
-    }
-  }
-
-  if (footer) {
-    for (var r = 0; r < entries.length; r++) {
-      var fEscaped = escapeRegex_(entries[r].original);
-      var fPattern = "(?i)" + addWordBoundaries_(entries[r].original, fEscaped);
-      footer.replaceText(fPattern, entries[r].pseudonym);
-    }
+  var stats = replaceDocTerms_(docTextSections_(copyDoc), terms);
+  if (!stats.termsFound) {
+    throw new Error("No mapped terms matched. Scan the first tab or add terms before protecting.");
   }
 
   copyDoc.saveAndClose();
+  markPreppedFile_(copy, domain);
+  copy.setName(doc.getName() + " - Prepped");
 
+  saveLastConfig_("docs", { domain: domain });
   return {
     success: true,
     copyUrl: "https://docs.google.com/document/d/" + copy.getId(),
@@ -201,74 +135,34 @@ function restoreDoc(config) {
   config = config || {};
   var doc = DocumentApp.getActiveDocument();
 
-  // Safety: verify this is a prepped copy (check marker first, filename as fallback)
+  // Safety: require a completed copy marker.
   var file = DriveApp.getFileById(doc.getId());
   var desc = file.getDescription() || "";
-  if (desc.indexOf("[FILE_PREP_PREPPED]") === -1 && doc.getName().indexOf(" - Prepped") === -1) {
+  if (desc.indexOf("[FILE_PREP_RESTORE_STARTED]") !== -1) {
+    return { success: false, error: "Restore already started on this document. Use the pre-restore backup to recover the content." };
+  }
+  if (!isPreppedFile_(doc.getName(), desc)) {
     return {
       success: false,
       error: "This document was not created by File Prep. Restore only works on prepped copies."
     };
   }
 
-  // Create backup before destructive in-place restore
-  DriveApp.getFileById(doc.getId()).makeCopy(doc.getName() + " - Pre-Restore Backup");
-
-  // Load mappings
-  var mappings;
-  if (config.domain) {
-    mappings = loadMappings(config.domain);
-  } else {
-    mappings = loadAllMappings();
+  var mappings = loadRestoreMappings_(desc, config.domain);
+  var seen = Object.create(null);
+  var terms = [];
+  for (var key in mappings.byPseudonym) {
+    var alias = key.toLowerCase();
+    if (seen[alias]) continue;
+    seen[alias] = true;
+    var entry = mappings.byPseudonym[key];
+    terms.push({ source: entry.pseudonym || key, replacement: entry.original });
   }
 
-  var stats = { replacements: 0, termsFound: 0 };
-
-  // Build reverse replacement list (pseudonym → original) from byPseudonym
-  var seen = {};
-  var replacements = [];
-
-  for (var pseudonym in mappings.byPseudonym) {
-    var lowerP = pseudonym.toLowerCase();
-    if (seen[lowerP]) continue;
-    seen[lowerP] = true;
-
-    replacements.push({
-      pseudonym: pseudonym,
-      original: mappings.byPseudonym[pseudonym].original
-    });
-  }
-
-  // Sort by length descending
-  replacements.sort(function(a, b) { return b.pseudonym.length - a.pseudonym.length; });
-
-  var body = doc.getBody();
-
-  for (var r = 0; r < replacements.length; r++) {
-    var escapedPseudonym = escapeRegex_(replacements[r].pseudonym);
-    var found = body.findText(escapedPseudonym);
-    if (found) {
-      stats.termsFound++;
-      body.replaceText(escapedPseudonym, replacements[r].original);
-      stats.replacements++;
-    }
-  }
-
-  // Also process headers and footers
-  var header = doc.getHeader();
-  var footer = doc.getFooter();
-
-  if (header) {
-    for (var r = 0; r < replacements.length; r++) {
-      header.replaceText(escapeRegex_(replacements[r].pseudonym), replacements[r].original);
-    }
-  }
-
-  if (footer) {
-    for (var r = 0; r < replacements.length; r++) {
-      footer.replaceText(escapeRegex_(replacements[r].pseudonym), replacements[r].original);
-    }
-  }
+  // Create the backup only after the restore metadata and mappings are validated.
+  file.makeCopy(doc.getName() + " - Pre-Restore Backup");
+  file.setDescription(desc + "\n[FILE_PREP_RESTORE_STARTED]");
+  var stats = replaceDocTerms_(docTextSections_(doc), terms);
 
   doc.saveAndClose();
 
@@ -307,4 +201,38 @@ function addWordBoundaries_(original, escaped) {
     pattern = pattern + "\\b";
   }
   return pattern;
+}
+
+function docTermPattern_(term) {
+  return "(?i)" + addWordBoundaries_(term, escapeRegex_(term));
+}
+
+function docTextSections_(doc) {
+  var tab = doc.getTabs()[0].asDocumentTab();
+  return [tab.getBody(), tab.getHeader(), tab.getFooter()].filter(Boolean);
+}
+
+function replaceDocTerms_(sections, terms) {
+  // Replace matches with operation-specific markers first. Inserted aliases or
+  // originals must never participate in another replacement in the same run.
+  var prefix = "FILEPREP" + Utilities.getUuid().replace(/-/g, "") + "TERM";
+  var found = Object.create(null);
+  var replacements = 0;
+  terms.sort(function(a, b) { return b.source.length - a.source.length; });
+  sections.forEach(function(section) {
+    var pending = [];
+    terms.forEach(function(term, i) {
+      var pattern = docTermPattern_(term.source);
+      if (!section.findText(pattern)) return;
+      var token = prefix + i + "END";
+      section.replaceText(pattern, token);
+      pending.push({ token: token, replacement: term.replacement });
+      found[i] = true;
+    });
+    pending.forEach(function(entry) {
+      section.replaceText(entry.token, entry.replacement);
+      replacements++;
+    });
+  });
+  return { termsFound: Object.keys(found).length, replacements: replacements };
 }

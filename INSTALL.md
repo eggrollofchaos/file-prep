@@ -6,11 +6,10 @@
 
 ## Step 1: Create the Apps Script Project
 
-**Important:** Start from a Google Sheet so the script is attached to it.
+Start with a [standalone Apps Script project](https://developers.google.com/apps-script/guides/standalone) to test both Sheets and Docs with the same project.
 
-1. Open any Google Sheet (or create a new one)
-2. Go to **Extensions → Apps Script** — this opens the script editor
-3. Click the project name at the top left (it says "Untitled project") and rename it to **"File Prep"**
+1. Open [Apps Script](https://script.google.com/) and choose **New project**.
+2. Rename the project **File Prep**.
 
 ## Step 2: Add the Code Files
 
@@ -51,22 +50,7 @@ When you're done, your project should have these files in the sidebar:
 1. In the Apps Script editor, click the gear icon (⚙️) labeled **"Project Settings"** in the left sidebar
 2. Check the box **"Show 'appsscript.json' manifest file in editor"**
 3. Go back to the Editor (< > icon) and click on `appsscript.json`
-4. Replace its contents with:
-
-```json
-{
-  "timeZone": "America/New_York",
-  "dependencies": {},
-  "exceptionLogging": "STACKDRIVER",
-  "oauthScopes": [
-    "https://www.googleapis.com/auth/spreadsheets",
-    "https://www.googleapis.com/auth/documents",
-    "https://www.googleapis.com/auth/drive",
-    "https://www.googleapis.com/auth/script.container.ui",
-    "https://www.googleapis.com/auth/userinfo.email"
-  ]
-}
-```
+4. Replace its contents with the repository’s [appsscript.json](appsscript.json), which selects the V8 runtime and lists the requested scopes.
 
 ## Step 4: Deploy as a Test Add-on
 
@@ -76,10 +60,10 @@ When you're done, your project should have these files in the sidebar:
 4. Click **"Create new test"**
 5. Set **Version** to "Latest Code"
 6. Set **Config** to "Installed and Enabled"
-7. For **Test document**, click the upload icon and select the Google Sheet you want to test with
+7. For **Test document**, click the upload icon and select a synthetic Google Sheet or Doc
 8. Click **"Save test"**, then **"Done"**
 
-**Important:** Test deployments only work on the specific test document you selected. To use File Prep on a different Sheet, create another test (click "+ Add test") and select that file.
+Test deployments are tied to a specific file. If you want to open the prepped copy with the sidebar, create another test for that copy using the same Apps Script project.
 
 To use File Prep on the test document: go to the Test deployments screen, select your test, and click **"Execute."** The document will open with File Prep available under Extensions.
 
@@ -98,34 +82,34 @@ To use File Prep on the test document: go to the Test deployments screen, select
 ## How to Use
 
 ### Protecting a Sheet
-1. Open any Google Sheet with sensitive data
+1. Open your synthetic test spreadsheet
 2. Go to **Extensions → File Prep → Open sidebar**
 3. Select a **Category** (Funders, Participants, etc.)
 4. The sidebar auto-scans for headers like "Name," "Email," "Phone," "Organization"
 5. Check/uncheck the detected fields, or add custom ranges
 6. Click **"Protect"**
-7. A new copy of the spreadsheet is created with all identifiers replaced by pseudonyms
-8. Use the prepped copy for your analysis work
+7. File Prep creates a copy of the workbook and replaces selected non-formula cells on the active tab
+8. Inspect the entire copy against the [coverage and privacy limits](README.md#what-the-copy-can-still-contain)
 
 ### Protecting a Doc
-1. Open any Google Doc
+1. Open your synthetic test document
 2. Open the File Prep sidebar
-3. Click **"Scan"** to find terms that match your mapping table
-4. Optionally add new terms that aren't in the mapping yet
+3. Choose the mapping category. Click **"Scan this document"** for known matches in the first tab’s body, header and footer in the selected category.
+4. Add any terms you want to protect that are missing from the selected category
 5. Click **"Protect"** — a prepped copy is created
 
 ### Restoring (De-anonymizing)
-1. After your analysis, paste results into a Sheet or Doc
+1. Open the prepped copy you want to restore
 2. Open the File Prep sidebar
-3. Click **"Restore"**
-4. All pseudonyms are replaced back with the real values
+3. Select the same category you used for Protect and click **"Restore"**. The copy must carry File Prep’s completion marker.
+4. Review the in-place changes. For Sheets, custom ranges restrict Restore. With no custom ranges, Restore scans the active tab’s used range.
 
 ### The Mapping Sheet
 - File Prep automatically creates a private Google Sheet called **"File Prep Mapping (Resource)"** in your Google Drive
 - This is where all your pseudonym mappings are stored
 - You can view and edit it anytime via the "View mapping sheet" link in the sidebar
 - Each tab represents a category (Funders, Participants, etc.)
-- **Keep this file private** — it's the key to your anonymization
+- **Keep this file private** — it stores original identifiers in plain text
 
 ## Troubleshooting
 
@@ -134,10 +118,10 @@ To use File Prep on the test document: go to the Test deployments screen, select
 - Try refreshing the Google Sheet/Doc page
 
 **Authorization error:**
-- Go to script.google.com, open the project, and run any function to re-authorize
+- Reopen the synthetic test deployment and use **Open sidebar** to trigger authorization. Confirm you are using the intended account and project.
 
 **"Mapping sheet not found" error:**
-- The mapping sheet may have been accidentally deleted. File Prep will create a new one automatically, but previous mappings will be lost.
+- Recover the original mapping sheet from Drive or restore your access. A new mapping sheet cannot reverse existing copies.
 
 **Workspace permissions:**
 - Apps Script execution depends on your Google Workspace administrator's script and add-on policy. Verify with your Workspace administrator if custom scripts are restricted in your domain.
