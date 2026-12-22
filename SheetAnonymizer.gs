@@ -366,7 +366,8 @@ function detectPivotTables(sheet) {
  * @param {Object} config - {
  *   ranges: ["A2:A101", "B103:B141"],  // ranges to anonymize
  *   fieldTypes: { "A2:A101": "name", "B103:B141": "org" },  // optional type overrides
- *   domain: "Funders"  // which mapping tab to use
+ *   domain: "Funders",  // which mapping tab to use
+ *   target: { spreadsheetId: "...", sheetId: 0 }  // scanned tab
  * }
  * @return {Object} { success, copyUrl, copyId, stats }
  */
@@ -374,10 +375,7 @@ function anonymizeSheet(config) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getActiveSheet();
   var sheetName = sheet.getName();
-  if (config.target && (config.target.spreadsheetId !== ss.getId() ||
-                        config.target.sheetId !== sheet.getSheetId())) {
-    throw new Error("The active tab changed. Scan this tab before protecting.");
-  }
+  requireScannedSheet_(ss, sheet, config.target);
 
   var selected = resolveSheetRanges_(sheet, config.ranges || []);
   if (selected.length === 0) throw new Error("Select at least one range to protect.");
@@ -773,7 +771,8 @@ function sheetTextMatcher_(terms) {
  *
  * @param {Object} config - {
  *   ranges: ["A2:A101"],  // ranges to restore (optional; if empty, scans entire sheet)
- *   domain: "Funders"     // category used to protect the copy
+ *   domain: "Funders",    // category used to protect the copy
+ *   target: { spreadsheetId: "...", sheetId: 0 }  // scanned tab for selected ranges
  * }
  * @return {Object} { success, stats }
  */
@@ -791,6 +790,9 @@ function restoreSheet(config) {
   }
 
   var sheet = ss.getActiveSheet();
+  if (config.target || (config.ranges && config.ranges.length)) {
+    requireScannedSheet_(ss, sheet, config.target);
+  }
 
   var mappings = loadRestoreMappings_(desc, config.domain);
   var freeText = sheetRestoreMatcher_(mappings);
@@ -851,6 +853,12 @@ function restoreSheet(config) {
   };
 }
 
+function requireScannedSheet_(spreadsheet, sheet, target) {
+  if (!target || target.spreadsheetId !== spreadsheet.getId() || target.sheetId !== sheet.getSheetId()) {
+    throw new Error("The active tab changed or has not been scanned. Scan this tab again.");
+  }
+}
+
 /**
  * Resolve user input against the active tab before writing anything.
  */
@@ -875,31 +883,24 @@ function resolveSheetRanges_(sheet, inputs) {
 
 /**
  * Write contiguous runs of changed cells and leave skipped cells untouched.
- * Write leading equals signs as text so Sheets does not evaluate them.
+ * Store replacements as text to preserve numeric-looking identifiers and formula prefixes.
  */
 function writeSheetUpdates_(range, updates) {
   for (var col = 0; col < updates[0].length; col++) {
     var row = 0;
     while (row < updates.length) {
-      var value = updates[row][col];
-      if (value === null) {
-        row++;
-        continue;
-      }
-      if (value.charAt(0) === "=") {
-        writeSheetText_(range.getCell(row + 1, col + 1), value);
+      if (updates[row][col] === null) {
         row++;
         continue;
       }
 
       var start = row;
       var batch = [];
-      while (row < updates.length && updates[row][col] !== null &&
-             updates[row][col].charAt(0) !== "=") {
+      while (row < updates.length && updates[row][col] !== null) {
         batch.push([updates[row][col]]);
         row++;
       }
-      range.offset(start, col, batch.length, 1).setValues(batch);
+      writeSheetText_(range.offset(start, col, batch.length, 1), batch);
     }
   }
 }

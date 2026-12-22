@@ -165,7 +165,7 @@ function generateOrgPseudonym(realName, existingMappings) {
 
   var bank = ORG_WORDS_[initial];
   for (var i = 0; i < bank.length; i++) {
-    if (!existingMappings[bank[i]]) {
+    if (!existingMappings[bank[i]] && !existingMappings[bank[i].toLowerCase()]) {
       return bank[i];
     }
   }

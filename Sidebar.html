@@ -381,12 +381,21 @@
 
     // ─── Sheets: Field Scanning ───
     function scanFields() {
+      var previousSheet = scannedSheet;
+      scannedSheet = null;
+      detectedFields = [];
+      renderDetectedFields();
       showSpinner('Scanning headers...');
       google.script.run
         .withSuccessHandler(function(scan) {
           hideSpinner();
           detectedFields = scan.ranges;
           scannedSheet = { spreadsheetId: scan.spreadsheetId, sheetId: scan.sheetId };
+          if (!previousSheet || previousSheet.spreadsheetId !== scan.spreadsheetId ||
+              previousSheet.sheetId !== scan.sheetId) {
+            customRanges = [];
+            renderCustomRanges();
+          }
           renderDetectedFields();
         })
         .withFailureHandler(function(err) {
@@ -437,6 +446,10 @@
       var typeSelect = document.getElementById('customRangeType');
       var range = input.value.trim();
       if (!range) return;
+      if (!scannedSheet) {
+        showStatus('error', 'Scan this tab before adding ranges.');
+        return;
+      }
 
       customRanges.push({ range: range, type: typeSelect.value });
       input.value = '';
@@ -453,7 +466,7 @@
       var html = '';
       customRanges.forEach(function(r, idx) {
         html += '<span class="range-tag">'
-          + r.range + ' (' + r.type + ')'
+          + escapeHtml(r.range) + ' (' + r.type + ')'
           + '<span class="remove" onclick="removeCustomRange(' + idx + ')">&times;</span>'
           + '</span>';
       });
@@ -550,9 +563,9 @@
             select.value = name;
             input.value = '';
             document.getElementById('addDomainRow').style.display = 'none';
-            showStatus('success', 'Category "' + name + '" added.');
+            showStatus('success', 'Category "' + escapeHtml(name) + '" added.');
           } else {
-            showStatus('info', 'Category "' + name + '" already exists.');
+            showStatus('info', 'Category "' + escapeHtml(name) + '" already exists.');
           }
         })
         .withFailureHandler(function(err) {
@@ -690,7 +703,7 @@
             enableButtons();
             showStatus('error', 'Restore failed: ' + err.message);
           })
-          .restoreSheet({ ranges: ranges, domain: domain || null });
+          .restoreSheet({ ranges: ranges, domain: domain, target: scannedSheet });
       } else {
         google.script.run
           .withSuccessHandler(function(result) {

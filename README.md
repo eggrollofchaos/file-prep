@@ -19,4 +19,6 @@ File Prep provides **reversible pseudonymization**. Treat the copy as sensitive.
 
 Inspect the entire copy before sharing and follow your organization’s data-handling rules. Use synthetic files for testing.
 
+If Protect fails, look for **File Prep incomplete copy** in Drive. It may contain original values.
+
 See the [technical specification](SPEC.md) for implementation details and the [backlog](BACKLOG.md) for planned improvements.

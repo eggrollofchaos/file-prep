@@ -155,6 +155,7 @@ function loadMappings(domain) {
       ambiguous: !!reverse && (reverse.ambiguous || reverse.original !== original) };
     result.byPseudonym[pseudonym] = entry;
     result.byPseudonym[key] = entry;
+    result.usedPseudonyms[original.toLowerCase()] = true;
     result.usedPseudonyms[pseudonym] = true;
     result.usedPseudonyms[key] = true;
   }
@@ -181,12 +182,7 @@ function addMapping(domain, original, pseudonym, type) {
 
   var nextRow = sheet.getLastRow() + 1;
   var now = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd HH:mm");
-  if (original.charAt(0) === "=") {
-    writeSheetText_(sheet.getRange(nextRow, 1), original);
-    sheet.getRange(nextRow, 2, 1, 3).setValues([[pseudonym, type, now]]);
-  } else {
-    sheet.getRange(nextRow, 1, 1, 4).setValues([[original, pseudonym, type, now]]);
-  }
+  writeSheetText_(sheet.getRange(nextRow, 1, 1, 4), [[original, pseudonym, type, now]]);
 }
 
 /**
@@ -304,6 +300,7 @@ function saveMappingToCache_(domain, original, pseudonym, type, mappings) {
   mappings.byOriginal[original.toLowerCase()] = { pseudonym: pseudonym, type: type, original: original };
   mappings.byPseudonym[pseudonym] = { original: original, type: type, pseudonym: pseudonym };
   mappings.byPseudonym[pseudonym.toLowerCase()] = { original: original, type: type, pseudonym: pseudonym };
+  mappings.usedPseudonyms[original.toLowerCase()] = true;
   mappings.usedPseudonyms[pseudonym] = true;
   mappings.usedPseudonyms[pseudonym.toLowerCase()] = true;
 }
@@ -496,8 +493,12 @@ function countPhoneMappings_(mappings) {
   return count;
 }
 
-function writeSheetText_(cell, value) {
-  cell.setRichTextValue(SpreadsheetApp.newRichTextValue().setText(value).build());
+function writeSheetText_(range, values) {
+  range.setRichTextValues(values.map(function(row) {
+    return row.map(function(value) {
+      return SpreadsheetApp.newRichTextValue().setText(value).build();
+    });
+  }));
 }
 
 function isPreppedFile_(name, description) {

@@ -115,7 +115,7 @@ function anonymizeDoc(config) {
   markPreppedFile_(copy, domain);
   copy.setName(doc.getName() + " - Prepped");
 
-  saveLastConfig_("docs", { domain: config.domain });
+  saveLastConfig_("docs", { domain: domain });
   return {
     success: true,
     copyUrl: "https://docs.google.com/document/d/" + copy.getId(),
